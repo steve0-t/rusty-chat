@@ -23,8 +23,7 @@ use tokio_rustls::rustls::{
 };
 
 use tokio_tungstenite::{
-    Connector, MaybeTlsStream, WebSocketStream,
-    tungstenite::{Message, Utf8Bytes},
+    Connector, MaybeTlsStream, WebSocketStream, tungstenite::{Message, Utf8Bytes},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -229,27 +228,20 @@ async fn networking_runtime(
         return;
     };
 
-    let (mut write, mut read) = ws_stream.split();
+    let (mut s_sx, mut s_rx) = ws_stream.split();
 
     loop {
         tokio::select! {
             Some(cmd) = receiver.recv() => {
                 match cmd {
-                    NetworkCommand::LogIn { username, pswd } => {
-
-
-                        let Ok(_res) = write.flush().await else {
-                            let _ = sender.send(NetworkingMessages::FailedToSendAuth).await;
-                            break;
-                        };
-                    }
+                    NetworkCommand::LogIn { username, pswd } => todo!("Handle login"),
                 };
             }
 
-            Some(res) = read.next() => {
+            Some(res) = s_rx.next() => {
                 let Ok(res) = res else {
                     let _ = sender.send(NetworkingMessages::FailedToReceiveMessage).await;
-                    break;
+                    continue;
                 };
 
                 match res {
@@ -259,7 +251,7 @@ async fn networking_runtime(
                     Message::Pong(bytes) => todo!(),
                     Message::Close(close_frame) => {
                         let _ = sender.send(NetworkingMessages::FailedToConnect).await;
-                        break;
+                        continue;
                     }
                     Message::Frame(frame) => todo!(),
                 }
@@ -365,11 +357,13 @@ fn poll_networking_messages(receiver: &mut Receiver<NetworkingMessages>, app: &m
         Ok(value) => match value {
             NetworkingMessages::FailedToConnect => app.connection = ConnectionStatus::Disconnected,
             NetworkingMessages::FailedToSendAuth => todo!(),
-            NetworkingMessages::FailedToReceiveMessage => todo!(),
+            NetworkingMessages::FailedToReceiveMessage => {
+            }
         },
 
         Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {}
         Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+            todo!("Handle `Err(Disconnected)`");
             // todo!("Hande TryRecvError::Disconnected")
         }
     };
