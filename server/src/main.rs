@@ -1,16 +1,6 @@
 use core::error;
 use std::{
-    array, clone,
-    fs::File,
-    io::{self, ErrorKind::ArgumentListTooLong, Read},
-    mem::MaybeUninit,
-    net::{TcpListener, TcpStream},
-    ops::{Index, Sub},
-    process::{Command, exit},
-    rc::Rc,
-    thread,
-    time::Duration,
-    vec,
+    array, clone, collections::HashMap, fs::File, io::{self, ErrorKind::ArgumentListTooLong, Read}, mem::MaybeUninit, net::SocketAddr, ops::{Index, Sub}, process::{Command, exit}, rc::Rc, sync::{Arc, Mutex}, thread, time::Duration, vec,
 };
 
 use argon2::{
@@ -18,6 +8,7 @@ use argon2::{
     Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
     password_hash::{PasswordHashString, SaltString, rand_core::OsRng},
 };
+use futures_channel::mpsc::{UnboundedSender, unbounded};
 use rand::RngExt;
 use sha2::{Digest, Sha512};
 use surrealdb::{
@@ -30,22 +21,18 @@ use surrealdb::{
     types::{Datetime, Uuid},
 };
 
-use tokio::time::timeout;
+use tokio::{net::{TcpListener, TcpStream}, time::timeout};
 use tokio_rustls::rustls::{
     HandshakeType::ClientHello, crypto::hash::HashAlgorithm::SHA256,
     pki_types::pem::SectionKind::PrivateKey,
 };
-use websocket::{
-    Message, OwnedMessage,
-    header::{CacheDirective::Private, Preference::ReturnMinimal, RelationType::SuccessorVersion},
-    native_tls::{Identity, TlsAcceptor, TlsStream},
-    server::{WsServer, upgrade::WsUpgrade},
-    sync::{Server, server::upgrade::Buffer},
-};
+
+use futures_util::{future, pin_mut, stream::TryStreamExt, StreamExt};
 
 use surrealdb_types::{RecordId, SurrealValue, Value, uuid};
 
 use anyhow::{Error, Result, anyhow};
+use tokio_tungstenite::tungstenite::Message;
 
 #[cfg(test)]
 #[path = "../tests/unit/mod.rs"]
@@ -129,30 +116,14 @@ impl TryFrom<u32> for CommandType {
     }
 }
 
-pub const SERVER_IP: &str = "wss://127.0.0.1:9090";
+pub const SERVER_IP: &str = "127.0.0.1:9090";
 const DB_ADDR: &str = "ws://localhost:8000";
+
+type Tx = UnboundedSender<Message>;
+type PeerMap = Arc<Mutex<HashMap<SocketAddr, Tx>>>;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let mut cert_file = File::open("certs/rustychat.com+4.pem")
-        .map_err(|e| anyhow!("Could not open certificate file: {e:?}"))?;
-
-    let mut cert_buf = vec![];
-    cert_file.read_to_end(&mut cert_buf)?;
-
-    let mut cert_key_file = File::open("certs/rustychat.com+4-key.pem")
-        .map_err(|e| anyhow!("Could not open certificate key file: {e:?}"))?;
-
-    let mut cert_key = vec![];
-    cert_key_file.read_to_end(&mut cert_key)?;
-
-    let ident = Identity::from_pkcs8(&cert_buf, &cert_key)
-        .map_err(|e| anyhow!("Failed to load certificate: {e:?}"))?;
-
-    let tls_acceptor = TlsAcceptor::builder(ident)
-        .build()
-        .expect("Failed to create TLS acceptor");
-
     let db = timeout(
         Duration::from_secs(5),
         surrealdb::engine::any::connect(DB_ADDR),
@@ -167,66 +138,56 @@ async fn main() -> Result<()> {
 
     db.use_ns("chat_app").use_db("production").await?;
 
-    let addr = SERVER_IP;
-    let mut server = Server::bind_secure(&addr, tls_acceptor)
-        .map_err(|e| anyhow!("Failed to bind server: {e:?}"))?;
-    println!("Server: Ready! Listening on {addr}");
+    let state = PeerMap::new(Mutex::new(HashMap::new()));
 
-    deploy_server(&mut server, &db).await
-}
+    let try_socket = TcpListener::bind(SERVER_IP).await;
+    let server = try_socket.expect("Failed to bind");
+    println!("Server: Ready! Listening on {SERVER_IP}");
 
-async fn deploy_server(
-    server: &mut WsServer<TlsAcceptor, TcpListener>,
-    db: &Surreal<Any>,
-) -> Result<()> {
-    while let Some(conn) = server.next() {
-        match conn {
-            Ok(stream) => {
-                let db = db.clone();
-                println!("New client connected!");
-                tokio::spawn(async move {
-                    match handle_client(stream, &db).await {
-                        Ok(_) => {}
-                        Err(e) => {
-                            eprintln!("Server: client closed with error: {e:?}");
-                        }
-                    }
-                });
-            }
-
-            Err(e) => {
-                eprintln!("Could not connect client: {e:?}");
-            }
-        }
+    // Let's spawn the handling of each connection in a separate task.
+    while let Ok((stream, addr)) = server.accept().await {
+        tokio::spawn(handle_connection(state.clone(), stream, addr));
     }
+
     Ok(())
 }
 
-async fn handle_client(
-    stream: WsUpgrade<TlsStream<TcpStream>, Option<Buffer>>,
-    db: &Surreal<Any>,
-) -> Result<()> {
-    let mut client = stream.accept().unwrap();
+async fn handle_connection(peer_map: PeerMap, raw_stream: TcpStream, addr: SocketAddr) {
+    println!("Incoming TCP connection from: {}", addr);
 
-    // let access_token = try_to_restore_session(db, &mut client).await;
+    let ws_stream = tokio_tungstenite::accept_async(raw_stream)
+        .await
+        .expect("Error during the websocket handshake occurred");
+    println!("WebSocket connection established: {}", addr);
 
-    // if access_token.is_some() {}
+    // Insert the write part of this peer to the peer map.
+    let (tx, rx) = unbounded();
+    peer_map.lock().unwrap().insert(addr, tx);
 
-    // match auth_client(&db, &mut client).await {
-    //     Some(username) => {
-    //         send_msg_to_client(
-    //             &format!("Successfully logged in as {}", username).to_string(),
-    //             &mut client,
-    //         );
-    //         return client_loop(db, &mut client, &username.as_str()).await;
-    //     }
-    //     None => {
-    //         let _ = client.send_message(&Message::close());
-    //         let _ = client.shutdown();
-    //         return Err(anyhow!("Failed to authenticate client"));
-    //     }
-    // };
-    Ok(())
+    let (outgoing, incoming) = ws_stream.split();
+
+    let broadcast_incoming = incoming.try_for_each(|msg| {
+        println!("Received a message from {}: {}", addr, msg.to_text().unwrap());
+        let peers = peer_map.lock().unwrap();
+
+        // We want to broadcast the message to everyone except ourselves.
+        let broadcast_recipients =
+            peers.iter().filter(|(peer_addr, _)| peer_addr != &&addr).map(|(_, ws_sink)| ws_sink);
+
+        for recp in broadcast_recipients {
+            recp.unbounded_send(msg.clone()).unwrap();
+        }
+
+        future::ok(())
+    });
+
+    let receive_from_others = rx.map(Ok).forward(outgoing);
+
+    pin_mut!(broadcast_incoming, receive_from_others);
+    future::select(broadcast_incoming, receive_from_others).await;
+
+    println!("{} disconnected", &addr);
+    peer_map.lock().unwrap().remove(&addr);
 }
 
 async fn try_to_restore_session(
@@ -284,57 +245,17 @@ fn hash_token(token: &str) -> Option<String> {
 async fn client_loop(
     db: &Surreal<Any>,
     client: &mut websocket::client::sync::Client<TlsStream<TcpStream>>,
-    username: &str,
 ) -> Result<()> {
     loop {
         match client.recv_message() {
             Ok(msg) => match msg {
-                OwnedMessage::Text(text) => {
-                    let op = text.trim().parse::<u32>();
-                    match op {
-                        Ok(op) => {
-                            println!("{op}");
-                            let cmd = CommandType::try_from(op);
-                            match cmd {
-                                Ok(CommandType::DisplayChannels) => {}
-
-                                Ok(CommandType::OpenChannel) => {
-                                    send_msg_to_client("Which: ", client);
-                                    // let which = client.recv_message()?;
-                                    // open_channel(which, db);
-                                }
-
-                                Ok(CommandType::CreateChannel) => {
-                                    // create_channel(&db, client).await;
-                                    let _ = create_channel(&db, client, username, Vec::new()).await;
-                                }
-
-                                Ok(CommandType::Quit) => {
-                                    let _ = client
-                                        .send_message(&Message::text("Bye client from server!"));
-                                    let _ = client.shutdown();
-                                }
-
-                                Err(e) => {
-                                    eprintln!("Unknown command: {e:?}");
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            eprintln!("Encountered error when parsing operation request: {e}");
-                        }
-                    }
-                    println!("Received from client: {:?}", text);
-                }
+                OwnedMessage::Text(text) => todo!("Handle message from client"),
 
                 OwnedMessage::Binary(_items) => todo!(),
 
                 OwnedMessage::Close(close_data) => {
-                    match close_data {
-                        Some(close_data) => {
-                            println!("Client closed with: {close_data:?}");
-                        }
-                        None => {}
+                    if close_data.is_some() {
+                        println!("Client closed with: {close_data:?}");
                     }
                     return Ok(());
                 }
