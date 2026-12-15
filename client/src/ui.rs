@@ -1,19 +1,39 @@
 use std::{ops::DerefMut, thread::sleep, time::Duration};
 
 use ratatui::{
-    Frame,
-    layout::{Alignment, Constraint, Layout, Rect, Spacing},
-    style::{
-        Color::{self, Gray, Yellow, LightRed},
-        Style, Stylize,
-    },
-    text::{Line, Text},
-    widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, canvas::Label},
+    Frame, layout::{self, Alignment, Constraint, Layout, Rect, Spacing}, style::{
+        Color::{self, Gray, LightRed, Yellow}, Style, Stylize,
+    }, text::{Line, Text}, widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, canvas::Label},
 };
 
 use crate::app::{App, ConnectionStatus, LoginField, LoginState, MainState, Screen};
 
-pub fn render_base(frame: &mut Frame, cs: &ConnectionStatus) {
+const CONN_STAT_CONNECTED: &str = "Connected";
+const CONN_STAT_DISCONNECTED: &str = "Disconnected";
+const CONN_STAT_CONNECTING: &str = "Connecting";
+
+pub fn render_status_bar(frame: &mut Frame, status_area: Rect, app: &App) {
+    let color = match app.connection {
+        ConnectionStatus::Connected => Color::White,
+        ConnectionStatus::Disconnected => Color::Red,
+        ConnectionStatus::Connecting => Color::Yellow,
+    };
+
+    let block = Block::bordered().border_style(color);
+
+    let text = match app.connection {
+        ConnectionStatus::Connected => CONN_STAT_CONNECTED,
+        ConnectionStatus::Disconnected => CONN_STAT_DISCONNECTED,
+        ConnectionStatus::Connecting => CONN_STAT_CONNECTING,
+    };
+
+    let para = Paragraph::new(text).block(block).alignment(layout::HorizontalAlignment::Center).style(color);
+    frame.render_widget(para, status_area);
+}
+
+pub fn render_testing_screen(frame: &mut Frame, content_area: Rect, app: &App) {
+    let block = Block::bordered();
+    frame.render_widget(block, content_area);
 }
 
 pub fn render_loading_screen(frame: &mut Frame) {

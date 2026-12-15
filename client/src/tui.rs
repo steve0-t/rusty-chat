@@ -1,11 +1,11 @@
-use std::{io, panic};
+use std::{io, panic, rc::Rc};
 
 use crossterm::{event::DisableMouseCapture, terminal::LeaveAlternateScreen};
-use ratatui::crossterm::{
+use ratatui::{crossterm::{
     event::EnableMouseCapture,
     execute,
     terminal::{self, EnterAlternateScreen},
-};
+}, layout::{Constraint, Layout, Rect}};
 
 use anyhow::Result;
 
@@ -21,6 +21,11 @@ use crate::{
 pub struct Tui {
     terminal: CrosstermTerminal,
     pub events: EventHandler,
+}
+
+struct TuiShell {
+    status: Rect,
+    content: Rect,
 }
 
 impl Tui {
@@ -51,15 +56,29 @@ impl Tui {
 
     /// high level abstraction over `terminal.draw()`
     pub fn draw(&mut self, app: &mut App) -> Result<()> {
-        let _ = self.render_base(&app.connection);
+        self.terminal
+            .draw(|frame| {
+                let tui_areas = Self::split_shell(&frame.area());
+                ui::render_status_bar(frame, tui_areas.status, &app);
 
-        match &app.screen {
-            Screen::Loading => self.render_loading_screen(),
-            Screen::LogIn(login_state) => self.render_login_screen(login_state),
-            Screen::Main(main_state) => self.render_main_screen(main_state),
-        };
+                ui::render_testing_screen(frame, tui_areas.content, &app);
+            })?;
+
+        // match &app.screen {
+        //     Screen::Loading => self.render_loading_screen(),
+        //     Screen::LogIn(login_state) => self.render_login_screen(login_state),
+        //     Screen::Main(main_state) => self.render_main_screen(main_state),
+        // };
 
         Ok(())
+    }
+
+    fn split_shell(area: &Rect) -> TuiShell {
+        let temp = Layout::vertical([
+            Constraint::Length(3), Constraint::Min(0)
+        ]).split(*area);
+
+        TuiShell { status: temp[0], content: temp[1] }
     }
 
     /// resets the terminal interface
@@ -76,11 +95,11 @@ impl Tui {
         Ok(())
     }
 
-    fn render_base(&mut self, cs: &ConnectionStatus) -> Result<()> {
-        self.terminal
-            .draw(|frame| ui::render_base(frame, cs))?;
-        Ok(())
-    }
+    // fn render_base(&mut self, cs: &ConnectionStatus) -> Result<()> {
+    //     self.terminal
+    //         .draw(|frame| ui::render_base(frame, cs))?;
+    //     Ok(())
+    // }
 
     fn render_loading_screen(&mut self) -> Result<()> {
         self.terminal
