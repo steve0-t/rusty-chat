@@ -4,8 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-# BEGIN AI-GENERATED
-websocket = { workspace = true }
 surrealdb = { workspace = true }
 tokio-tungstenite = { workspace = true }
 tungstenite = { workspace = true }
@@ -19,7 +17,5 @@ rand = { workspace = true }
 hex = { workspace = true }
 ratatui = { workspace = true }
 crossterm = { workspace = true }
-# END AI-GENERATED
-
 serde-saphyr = { workspace = true }
 serde = { workspace = true }

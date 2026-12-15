@@ -12,7 +12,7 @@ resolver = "2"
 members = ["server", "client"]
 
 [workspace.dependencies]
-websocket = { version = "0.27.1", features = ["async", "async-ssl", "bytes", "futures", "native-tls", "sync", "sync-ssl"] }
+# websocket = { version = "0.27.1", features = ["async", "async-ssl", "bytes", "futures", "native-tls", "sync", "sync-ssl"] }
 surrealdb = { version = "3.1.5" }
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
 tungstenite = "0.29.0"
@@ -31,6 +31,7 @@ ratatui = "0.30.2"
 crossterm = "0.29.0"
 serde-saphyr = "3.0.0"
 serde = "1.0.230"
+futures-channel = "0.3.34"
 
 [profile.dev]
 debug = 2

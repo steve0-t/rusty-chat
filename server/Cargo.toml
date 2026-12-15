@@ -8,8 +8,7 @@ edition = "2024"
 db-tests = []
 
 [dependencies]
-# BEGIN AI-GENERATED
-websocket = { workspace = true }
+# websocket = { workspace = true }
 surrealdb = { workspace = true }
 tokio-tungstenite = { workspace = true }
 tungstenite = { workspace = true }
@@ -21,7 +20,8 @@ argon2 = { workspace = true }
 sha2 = { workspace = true }
 rand = { workspace = true }
 hex = { workspace = true }
-# END AI-GENERATED
+futures-util = { workspace = true}
+futures-channel = { workspace = true}
 
 serde-saphyr = { workspace = true }
 serde = { workspace = true }
