@@ -1,6 +1,6 @@
 use core::error;
 use std::{
-    array, clone, collections::HashMap, fs::File, io::{self, ErrorKind::ArgumentListTooLong, Read}, mem::MaybeUninit, net::SocketAddr, ops::{Index, Sub}, process::{Command, exit}, rc::Rc, sync::{Arc, Mutex}, thread, time::Duration, vec,
+    array, clone, collections::HashMap, fs::File, io::{self, ErrorKind::ArgumentListTooLong, Read}, mem::MaybeUninit, net::SocketAddr, ops::{Index, Sub}, process::{Command, exit}, rc::Rc, sync::{Arc, Mutex}, thread::{self, sleep, sleep_ms}, time::Duration, vec,
 };
 
 use argon2::{
@@ -27,7 +27,7 @@ use tokio_rustls::rustls::{
     pki_types::pem::SectionKind::PrivateKey,
 };
 
-use futures_util::{future, pin_mut, stream::TryStreamExt, StreamExt};
+use futures_util::{SinkExt, StreamExt, future, pin_mut, stream::TryStreamExt};
 
 use surrealdb_types::{RecordId, SurrealValue, Value, uuid};
 
@@ -138,91 +138,76 @@ async fn main() -> Result<()> {
 
     db.use_ns("chat_app").use_db("production").await?;
 
-    let state = PeerMap::new(Mutex::new(HashMap::new()));
-
     let try_socket = TcpListener::bind(SERVER_IP).await;
     let server = try_socket.expect("Failed to bind");
     println!("Server: Ready! Listening on {SERVER_IP}");
 
     // Let's spawn the handling of each connection in a separate task.
-    while let Ok((stream, addr)) = server.accept().await {
-        tokio::spawn(handle_connection(state.clone(), stream, addr));
-    }
+    run_server(server).await
+}
 
-    Ok(())
+async fn run_server(server: TcpListener) -> Result<()> {
+    let peer_map = PeerMap::new(Mutex::new(HashMap::new()));
+
+    // while let Ok((stream, addr)) = server.accept().await {
+    loop {
+        match server.accept().await  {
+            Ok((stream, addr)) => {
+                tokio::spawn(handle_connection(peer_map.clone(), stream, addr));
+            }
+
+            Err(e) => eprintln!("Could not connect client: {e:?}"),
+        };
+        sleep(Duration::from_millis(150));
+    }
 }
 
 async fn handle_connection(peer_map: PeerMap, raw_stream: TcpStream, addr: SocketAddr) {
     println!("Incoming TCP connection from: {}", addr);
+    let ws_stream = tokio_tungstenite::accept_async(raw_stream).await.expect("Error during the websocket handshake occurred");
 
-    let ws_stream = tokio_tungstenite::accept_async(raw_stream)
-        .await
-        .expect("Error during the websocket handshake occurred");
     println!("WebSocket connection established: {}", addr);
-
-    // Insert the write part of this peer to the peer map.
     let (tx, rx) = unbounded();
     peer_map.lock().unwrap().insert(addr, tx);
 
     let (outgoing, incoming) = ws_stream.split();
 
-    let broadcast_incoming = incoming.try_for_each(|msg| {
-        println!("Received a message from {}: {}", addr, msg.to_text().unwrap());
-        let peers = peer_map.lock().unwrap();
-
-        // We want to broadcast the message to everyone except ourselves.
-        let broadcast_recipients =
-            peers.iter().filter(|(peer_addr, _)| peer_addr != &&addr).map(|(_, ws_sink)| ws_sink);
-
-        for recp in broadcast_recipients {
-            recp.unbounded_send(msg.clone()).unwrap();
-        }
-
-        future::ok(())
-    });
-
-    let receive_from_others = rx.map(Ok).forward(outgoing);
-
-    pin_mut!(broadcast_incoming, receive_from_others);
-    future::select(broadcast_incoming, receive_from_others).await;
-
-    println!("{} disconnected", &addr);
     peer_map.lock().unwrap().remove(&addr);
 }
 
-async fn try_to_restore_session(
-    db: &Surreal<Any>,
-    client: &mut websocket::client::sync::Client<TlsStream<TcpStream>>,
-) -> Option<AccessToken> {
-    match client.recv_message() {
-        Ok(token) => {
-            let OwnedMessage::Text(token) = token else {
-                return None;
-            };
+// async fn try_to_restore_session(
+//     db: &Surreal<Any>,
+//     client: &mut websocket::client::sync::Client<TlsStream<TcpStream>>,
+// ) -> Option<AccessToken> {
+//     match client.recv_message() {
+//         Ok(token) => {
+//             let OwnedMessage::Text(token) = token else {
+//                 return None;
+//             };
 
-            let hashed_token = match hash_token(&token) {
-                Some(token) => token,
-                None => return None,
-            };
+//             let hashed_token = match hash_token(&token) {
+//                 Some(token) => token,
+//                 None => return None,
+//             };
 
-            let res = db
-                .select::<Option<SessionSelect>>(("sessions", hashed_token))
-                .await
-                .ok()?;
+//             let res = db
+//                 .select::<Option<SessionSelect>>(("sessions", hashed_token))
+//                 .await
+//                 .ok()?;
 
-            if res.is_some() {
-                return Some(generate_access_token());
-            } else {
-                return None;
-            }
-        }
+//             if res.is_some() {
+//                 return Some(generate_access_token());
+//             } else {
+//                 return None;
+//             }
+//         }
 
-        Err(e) => {
-            println!("Received invalid message: {e:?}");
-            return None;
-        }
-    };
-}
+//         Err(e) => {
+//             println!("Received invalid message: {e:?}");
+//             return None;
+//         }
+//     };
+// }
 
 fn generate_access_token() -> AccessToken {
     let mut bytes = [0u8; 48];
