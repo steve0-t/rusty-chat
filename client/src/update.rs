@@ -3,11 +3,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use anyhow::Result;
 
-use crate::app::App;
-use crate::app::AppCommand;
-use crate::app::LoginField;
-use crate::app::LoginState;
-use crate::app::Screen;
+use crate::app::{App, AppCommand, LoginField, LoginState, MainState, Screen, MainField};
 
 const USERNAME_TOO_LONG: &str = "Username is too long";
 const PASSWORD_TOO_LONG: &str = "Password is too long";
@@ -29,15 +25,43 @@ pub fn update(app: &mut App, key_event: KeyEvent) -> Option<AppCommand> {
                 Screen::Loading => {}
 
                 Screen::LogIn(login_state) => {
-                    match handle_login_key_event(login_state, key_event) {
-                        Some(event) => return Some(event),
-                        None => {}
+                    if let Some(app_cmd) = handle_login_key_event(login_state, key_event) {
+                        return Some(app_cmd);
                     }
                 }
 
-                Screen::Main(main_state) => todo!(),
+                Screen::Main(main_state) => {
+                    if let Some(app_cmd) = handle_main_key_event(main_state, key_event) {
+                        return Some(app_cmd);
+                    }
+                }
             };
         }
+    };
+    None
+}
+
+fn handle_main_key_event(state: &mut MainState, key_event: KeyEvent) -> Option<AppCommand> {
+    match key_event.code {
+        KeyCode::Tab => {
+            state.focused_field = MainField::Prompt;
+        }
+
+        KeyCode::Char(to_process) => {
+            if let MainField::Prompt = state.focused_field {
+                if state.input.len() < state.input.capacity() {
+                    state.input.push(to_process);
+                }
+            }
+        }
+
+        KeyCode::Backspace => {
+            if let MainField::Prompt = state.focused_field {
+                state.input.pop();
+            }
+        }
+
+        _ => {}
     };
     None
 }

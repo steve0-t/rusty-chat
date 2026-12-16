@@ -25,10 +25,9 @@ use tokio_rustls::rustls::{
 use tokio_tungstenite::{
     Connector, MaybeTlsStream, WebSocketStream, tungstenite::{Message, Utf8Bytes},
 };
-use tokio_util::sync::CancellationToken;
 
 use client::{
-    app::{self, AppCommand, ConnectionStatus, LoginField, LoginState, MainState, Screen}, app_event::{AppEvent, EventHandler}, tui::Tui, update,
+    app::{self, AppCommand, ConnectionStatus, LoginField, LoginState, MainState, Screen::{self}}, app_event::{AppEvent, EventHandler}, tui::Tui, update,
 };
 
 use serde::Deserialize;
@@ -99,26 +98,28 @@ async fn main() -> Result<()> {
     // try to get last logged user
     // if some, use their db
     // else auth user
-    match get_last_logged_user() {
-        Some(user) => {
-            db.use_ns("chat_app_local").use_db(user.as_str()).await?;
-            app.screen = app::Screen::Main(MainState {
-                input: String::with_capacity(256),
-            });
-            // app.username = user;
-        }
+    // match get_last_logged_user() {
+    //     Some(user) => {
+    //         db.use_ns("chat_app_local").use_db(user.as_str()).await?;
+    //         app.screen = app::Screen::Main(MainState {
+    //             input: String::with_capacity(256),
+    //         });
+    //         // app.username = user;
+    //     }
 
-        None => {
-            // app.app_state = app::AppState::LogIn;
-            app.screen = app::Screen::LogIn(LoginState {
-                username: String::with_capacity(128),
-                password: String::with_capacity(128),
-                focused_field: LoginField::Username,
-                show_password: false,
-                message: None,
-            });
-        }
-    };
+    //     None => {
+    //         // app.app_state = app::AppState::LogIn;
+    //         app.screen = app::Screen::LogIn(LoginState {
+    //             username: String::with_capacity(128),
+    //             password: String::with_capacity(128),
+    //             focused_field: LoginField::Username,
+    //             show_password: false,
+    //             message: None,
+    //         });
+    //     }
+    // };
+
+    app.screen = app::Screen::Main(MainState::default());
 
     // start the main loop.
     while !app.should_quit {
@@ -361,11 +362,7 @@ fn poll_networking_messages(receiver: &mut Receiver<NetworkingMessages>, app: &m
             }
         },
 
-        Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {}
-        Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
-            todo!("Handle `Err(Disconnected)`");
-            // todo!("Hande TryRecvError::Disconnected")
-        }
+        _ => app.connection = ConnectionStatus::Disconnected,
     };
 }
 

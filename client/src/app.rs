@@ -65,6 +65,21 @@ pub struct LoginState {
 #[derive(Debug)]
 pub struct MainState {
     pub input: String,
+    pub focused_field: MainField,
+}
+
+impl MainState{
+    pub fn default() -> Self {
+        Self { input: String::with_capacity(256), focused_field: MainField::Chats }
+    }
+}
+
+#[derive(Debug)]
+pub enum MainField {
+    Prompt,
+    Chats,
+    Search,
+    Emojis,
 }
 
 #[derive(Debug)]

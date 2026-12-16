@@ -3,10 +3,12 @@ use std::{ops::DerefMut, thread::sleep, time::Duration};
 use ratatui::{
     Frame, layout::{self, Alignment, Constraint, Layout, Rect, Spacing}, style::{
         Color::{self, Gray, LightRed, Yellow}, Style, Stylize,
-    }, text::{Line, Text}, widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, canvas::Label},
+    }, text::{Line, Text}, widgets::{Block, BorderType, Borders, Clear, GraphType::Area, Padding, Paragraph, canvas::Label},
 };
 
-use crate::app::{App, ConnectionStatus, LoginField, LoginState, MainState, Screen};
+use anyhow::Result;
+
+use crate::app::{App, ConnectionStatus, LoginField, LoginState, MainField, MainState, Screen};
 
 const CONN_STAT_CONNECTED: &str = "Connected";
 const CONN_STAT_DISCONNECTED: &str = "Disconnected";
@@ -31,19 +33,19 @@ pub fn render_status_bar(frame: &mut Frame, status_area: Rect, app: &App) {
     frame.render_widget(para, status_area);
 }
 
-pub fn render_testing_screen(frame: &mut Frame, content_area: Rect, app: &App) {
-    let block = Block::bordered();
-    frame.render_widget(block, content_area);
-}
+// pub fn render_testing_screen(frame: &mut Frame, content_area: Rect) {
+//     let block = Block::bordered();
+//     frame.render_widget(block, content_area);
+// }
 
-pub fn render_loading_screen(frame: &mut Frame) {
-    frame.render_widget(Clear, frame.area());
+pub fn render_loading_screen(frame: &mut Frame, area: Rect) {
+    frame.render_widget(Clear, area);
     let block = Block::bordered();
     let p = Paragraph::new("Loading...").block(block).alignment(Alignment::Center);
-    frame.render_widget(p, frame.area());
+    frame.render_widget(p, area);
 }
 
-pub fn render_login_screen(state: &LoginState, frame: &mut Frame) {
+pub fn render_login_screen(frame: &mut Frame, state: &LoginState, area: Rect) {
     // let centered_area = frame
     //     .area()
     //     .centered(Constraint::Length(1), Constraint::Percentage(20));
@@ -51,7 +53,7 @@ pub fn render_login_screen(state: &LoginState, frame: &mut Frame) {
     let centered_chunks =
         Layout::vertical([Constraint::Percentage(80), Constraint::Percentage(20)])
             .split(frame.area());
-    frame.render_widget(Clear, frame.area());
+    frame.render_widget(Clear, area);
 
     let instructions = Line::from(vec![
         " Change focus ".into(),
@@ -150,7 +152,7 @@ pub fn render_login_screen(state: &LoginState, frame: &mut Frame) {
 
         let popup_block = Block::bordered().title("Warning").title_alignment(Alignment::Center).border_style(LightRed);
 
-        let centered_area = frame.area().centered(Constraint::Length(width), Constraint::Length(height));
+        let centered_area = area.centered(Constraint::Length(width), Constraint::Length(height));
         let paragraph = Paragraph::new(msg).block(popup_block).alignment(Alignment::Center);
 
         // clears out any background in the area before rendering the popup
@@ -167,18 +169,17 @@ pub fn render_login_screen(state: &LoginState, frame: &mut Frame) {
     // frame.render_widget(your_widget, inner_area);
 }
 
-pub fn render_main_screen(state: &MainState, frame: &mut Frame) {
+pub fn render_main_screen(frame: &mut Frame,state: &MainState, area: Rect) {
     let layout = Layout::horizontal([
         Constraint::Percentage(25),
         Constraint::Percentage(60),
         Constraint::Percentage(15),
     ])
-    .split(frame.area());
+    .split(area);
 
     render_left_chunks(state, frame, layout[0]);
 
-    let curr_chat = Block::bordered().title("<Name of chat>");
-    frame.render_widget(curr_chat, layout[1]);
+    render_center_chunks(state, frame, layout[1]);
 
     let emojis = Block::bordered().title("<Emojis>");
     frame.render_widget(emojis, layout[2]);
@@ -191,15 +192,39 @@ pub fn render_main_screen(state: &MainState, frame: &mut Frame) {
     // frame.render_widget(text, frame.area());
 }
 
-fn render_left_chunks(state: &MainState, frame: &mut Frame, area: Rect) {
-    let chunks = Layout::vertical([Constraint::Percentage(5), Constraint::Percentage(95)])
-        // .spacing(-1)
+fn render_center_chunks(state: &MainState, frame: &mut Frame, area: Rect) -> Result<()> {
+    let layout = Layout::vertical([
+        Constraint::Max(50),
+        Constraint::Min(3),
+    ])
+    .split(area);
+
+    let mut prompt_block = Block::bordered().border_style(Color::Gray);
+    // if state.focused_field == MainField::Prompt {
+    if let MainField::Prompt = state.focused_field {
+        prompt_block = prompt_block.border_style(Color::Yellow);
+    }
+
+    let prompt_text = if state.input.is_empty() { "Write a message..." } else { state.input.as_str() };
+    let prompt_color = if state.input.is_empty() { Color::DarkGray } else { Color::Gray };
+    let prompt = Paragraph::new(prompt_text).block(prompt_block).fg(prompt_color);
+    frame.render_widget(prompt, layout[1]);
+
+    let curr_chat = Block::bordered().title("<Name of chat>");
+    frame.render_widget(curr_chat, layout[0]);
+
+    Ok(())
+}
+
+fn render_left_chunks(state: &MainState, frame: &mut Frame, area: Rect) -> Result<()> {
+    let chunks = Layout::vertical([Constraint::Min(4), Constraint::Percentage(95)])
         .split(area);
 
     render_user(state, frame, chunks[0]);
 
     let chats = Block::bordered().title("Chats");
     frame.render_widget(chats, chunks[1]);
+    Ok(())
 }
 
 fn render_user(state: &MainState, frame: &mut Frame, rect: Rect) {

@@ -61,14 +61,13 @@ impl Tui {
                 let tui_areas = Self::split_shell(&frame.area());
                 ui::render_status_bar(frame, tui_areas.status, &app);
 
-                ui::render_testing_screen(frame, tui_areas.content, &app);
+                match &app.screen {
+                    Screen::Loading => ui::render_loading_screen(frame, tui_areas.content),
+                    Screen::LogIn(login_state) => ui::render_login_screen(frame, &login_state, tui_areas.content),
+                    Screen::Main(main_state) => ui::render_main_screen(frame, &main_state, tui_areas.content),
+                };
+                // ui::render_testing_screen(frame, tui_areas.content);
             })?;
-
-        // match &app.screen {
-        //     Screen::Loading => self.render_loading_screen(),
-        //     Screen::LogIn(login_state) => self.render_login_screen(login_state),
-        //     Screen::Main(main_state) => self.render_main_screen(main_state),
-        // };
 
         Ok(())
     }
@@ -93,33 +92,5 @@ impl Tui {
         Self::reset()?;
         self.terminal.show_cursor()?;
         Ok(())
-    }
-
-    // fn render_base(&mut self, cs: &ConnectionStatus) -> Result<()> {
-    //     self.terminal
-    //         .draw(|frame| ui::render_base(frame, cs))?;
-    //     Ok(())
-    // }
-
-    fn render_loading_screen(&mut self) -> Result<()> {
-        self.terminal
-            .draw(|frame| ui::render_loading_screen(frame))?;
-        Ok(())
-    }
-
-    fn render_main_screen(&mut self, state: &MainState) -> Result<()> {
-        self.terminal
-            .draw(|frame| ui::render_main_screen(state, frame))?;
-        Ok(())
-    }
-
-    fn render_login_screen(&mut self, state: &LoginState) -> Result<()> {
-        self.terminal
-            .draw(|frame| ui::render_login_screen(state, frame))?;
-        Ok(())
-    }
-
-    fn render_register_screen(&mut self, state: LoginState) -> Result<()> {
-        todo!()
     }
 }
