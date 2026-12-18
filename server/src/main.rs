@@ -1,6 +1,18 @@
 use core::error;
 use std::{
-    array, clone, collections::HashMap, fs::File, io::{self, ErrorKind::ArgumentListTooLong, Read}, mem::MaybeUninit, net::SocketAddr, ops::{Index, Sub}, process::{Command, exit}, rc::Rc, sync::{Arc, Mutex}, thread::{self, sleep, sleep_ms}, time::Duration, vec,
+    array, clone,
+    collections::HashMap,
+    fs::File,
+    io::{self, ErrorKind::ArgumentListTooLong, Read},
+    mem::MaybeUninit,
+    net::SocketAddr,
+    ops::{Index, Sub},
+    process::{Command, exit},
+    rc::Rc,
+    sync::{Arc, Mutex},
+    thread::{self, sleep, sleep_ms},
+    time::Duration,
+    vec,
 };
 
 use argon2::{
@@ -21,7 +33,10 @@ use surrealdb::{
     types::{Datetime, Uuid},
 };
 
-use tokio::{net::{TcpListener, TcpStream}, time::timeout};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    time::timeout,
+};
 use tokio_rustls::rustls::{
     HandshakeType::ClientHello, crypto::hash::HashAlgorithm::SHA256,
     pki_types::pem::SectionKind::PrivateKey,
@@ -96,26 +111,6 @@ pub struct SessionSelect {
 #[derive(Debug)]
 pub struct AccessToken(String);
 
-pub enum CommandType {
-    Quit = 1,
-    CreateChannel = 2,
-    DisplayChannels = 3,
-    OpenChannel = 4,
-}
-
-impl TryFrom<u32> for CommandType {
-    type Error = ();
-
-    fn try_from(value: u32) -> Result<Self, Self::Error> {
-        match value {
-            1 => Ok(CommandType::Quit),
-            2 => Ok(CommandType::CreateChannel),
-            // x if x == CommandType::C as i32 => Ok(CommandType::C),
-            _ => Err(()),
-        }
-    }
-}
-
 pub const SERVER_IP: &str = "127.0.0.1:9090";
 const DB_ADDR: &str = "ws://localhost:8000";
 
@@ -150,29 +145,35 @@ async fn run_server(server: TcpListener) -> Result<()> {
     let peer_map = PeerMap::new(Mutex::new(HashMap::new()));
 
     // while let Ok((stream, addr)) = server.accept().await {
-    loop {
-        match server.accept().await  {
-            Ok((stream, addr)) => {
-                tokio::spawn(handle_connection(peer_map.clone(), stream, addr));
-            }
-
-            Err(e) => eprintln!("Could not connect client: {e:?}"),
-        };
-        sleep(Duration::from_millis(150));
+    while let Ok((stream, addr)) = server.accept().await {
+        tokio::spawn(handle_connection(peer_map.clone(), stream, addr));
     }
+    Ok(())
+    // Err(e) => eprintln!("Could not connect client: {e:?}"),
 }
 
 async fn handle_connection(peer_map: PeerMap, raw_stream: TcpStream, addr: SocketAddr) {
     println!("Incoming TCP connection from: {}", addr);
-    let ws_stream = tokio_tungstenite::accept_async(raw_stream).await.expect("Error during the websocket handshake occurred");
-
+    let ws_stream = tokio_tungstenite::accept_async(raw_stream)
+        .await
+        .expect("Error during the websocket handshake occurred");
     println!("WebSocket connection established: {}", addr);
+
     let (tx, rx) = unbounded();
     peer_map.lock().unwrap().insert(addr, tx);
 
-    let (outgoing, incoming) = ws_stream.split();
+    let (outgoing, mut incoming) = ws_stream.split();
+    client_loop(rx, &mut incoming);
 
     peer_map.lock().unwrap().remove(&addr);
+}
+
+async fn client_loop(
+    rx: futures_channel::mpsc::UnboundedReceiver<Message>,
+    incoming: &mut futures_util::stream::SplitStream<tokio_tungstenite::WebSocketStream<TcpStream>>,
+) {
+    while let Some(msg) = incoming.next().await {}
+    ()
 }
 
 // async fn try_to_restore_session(
@@ -225,42 +226,6 @@ fn hash_token(token: &str) -> Option<String> {
         }
     };
     Some(res.to_string())
-}
-
-async fn client_loop(
-    db: &Surreal<Any>,
-    client: &mut websocket::client::sync::Client<TlsStream<TcpStream>>,
-) -> Result<()> {
-    loop {
-        match client.recv_message() {
-            Ok(msg) => match msg {
-                OwnedMessage::Text(text) => todo!("Handle message from client"),
-
-                OwnedMessage::Binary(_items) => todo!(),
-
-                OwnedMessage::Close(close_data) => {
-                    if close_data.is_some() {
-                        println!("Client closed with: {close_data:?}");
-                    }
-                    return Ok(());
-                }
-
-                OwnedMessage::Ping(_items) => todo!(),
-
-                OwnedMessage::Pong(_items) => todo!(),
-            },
-
-            Err(websocket::WebSocketError::NoDataAvailable) => {
-                println!("Client disconnected");
-                return Ok(());
-            }
-
-            Err(e) => {
-                println!("Received invalid message: {e:?}");
-                return Err(e.into());
-            }
-        }
-    }
 }
 
 async fn create_channel(

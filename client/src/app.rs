@@ -62,15 +62,30 @@ pub struct LoginState {
     pub message: Option<&'static str>,
 }
 
+impl Default for LoginState {
+    fn default() -> Self {
+        Self {
+            username: String::with_capacity(32),
+            password: String::with_capacity(256),
+            focused_field: LoginField::Username,
+            show_password: false,
+            message: None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct MainState {
     pub input: String,
     pub focused_field: MainField,
 }
 
-impl MainState{
-    pub fn default() -> Self {
-        Self { input: String::with_capacity(256), focused_field: MainField::Chats }
+impl Default for MainState {
+    fn default() -> Self {
+        Self {
+            input: String::with_capacity(512),
+            focused_field: MainField::Chats,
+        }
     }
 }
 

@@ -1,5 +1,11 @@
 use std::{
-    collections::HashMap, fs::File, io::{self, BufRead, Read}, process::exit, sync::Arc, thread::{self}, time::Duration,
+    collections::HashMap,
+    fs::File,
+    io::{self, BufRead, Read},
+    process::exit,
+    sync::Arc,
+    thread::{self},
+    time::Duration,
 };
 
 use anyhow::{Result, anyhow};
@@ -23,12 +29,26 @@ use tokio_rustls::rustls::{
 };
 
 use tokio_tungstenite::{
-    Connector, MaybeTlsStream, WebSocketStream, tungstenite::{Message, Utf8Bytes},
+    Connector, MaybeTlsStream, WebSocketStream,
+    tungstenite::{
+        Message::{self, Text},
+        Utf8Bytes,
+    },
 };
 
 use client::{
-    app::{self, AppCommand, ConnectionStatus, LoginField, LoginState, MainState, Screen::{self}}, app_event::{AppEvent, EventHandler}, tui::Tui, update,
+    app::{
+        self, AppCommand, ConnectionStatus, LoginField, LoginState, MainState,
+        Screen::{self},
+    },
+    app_event::{AppEvent, EventHandler},
+    tui::Tui,
+    update,
 };
+
+use protocol::{ClientMessage, ServerMessage};
+
+use serde_json;
 
 use serde::Deserialize;
 
@@ -98,26 +118,18 @@ async fn main() -> Result<()> {
     // try to get last logged user
     // if some, use their db
     // else auth user
-    // match get_last_logged_user() {
-    //     Some(user) => {
-    //         db.use_ns("chat_app_local").use_db(user.as_str()).await?;
-    //         app.screen = app::Screen::Main(MainState {
-    //             input: String::with_capacity(256),
-    //         });
-    //         // app.username = user;
-    //     }
+    match get_last_logged_user() {
+        Some(user) => {
+            db.use_ns("chat_app_local").use_db(user.as_str()).await?;
+            app.screen = app::Screen::Main(MainState::default());
+            // app.username = user;
+        }
 
-    //     None => {
-    //         // app.app_state = app::AppState::LogIn;
-    //         app.screen = app::Screen::LogIn(LoginState {
-    //             username: String::with_capacity(128),
-    //             password: String::with_capacity(128),
-    //             focused_field: LoginField::Username,
-    //             show_password: false,
-    //             message: None,
-    //         });
-    //     }
-    // };
+        None => {
+            // app.app_state = app::AppState::LogIn;
+            app.screen = app::Screen::LogIn(LoginState::default());
+        }
+    };
 
     app.screen = app::Screen::Main(MainState::default());
 
@@ -149,23 +161,6 @@ async fn main() -> Result<()> {
                                 app.connection = ConnectionStatus::Disconnected;
                                 continue;
                             }
-
-                            // let config: Result<Config, _> = serde_saphyr::from_str(yaml_input);
-
-                            // match app.screen {
-                            //     app::Screen::LogIn(ref login_state) => {
-                            //         let net_cmd = NetworkCommand::LogIn {
-                            //             username: login_state.username.clone(),
-                            //             pswd: login_state.password.clone(),
-                            //         };
-
-                            //         if sx_client.send(net_cmd).await.is_err() {
-                            //             app.connection = ConnectionStatus::Disconnected;
-                            //         }
-                            //     }
-                            //     _ => {}
-                            // };
-                            ()
                         }
                     }
                 }
@@ -182,7 +177,7 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-/// loop for networking thread
+// runtime for networking running on a separate thread
 #[tokio::main]
 async fn networking_runtime(
     sender: Sender<NetworkingMessages>,
@@ -195,7 +190,7 @@ async fn networking_runtime(
             exit(1);
         }
     };
-        // .collect();
+    // .collect();
 
     let mut root_cert_store = RootCertStore::empty();
 
@@ -221,9 +216,6 @@ async fn networking_runtime(
 
     let connector = tokio_tungstenite::Connector::Rustls(Arc::new(config));
 
-    let mut read_buf = String::with_capacity(512);
-    let mut write_buf = String::with_capacity(512);
-
     let Ok(ws_stream) = establish_ws_connection(connector).await else {
         let _ = sender.send(NetworkingMessages::FailedToConnect).await;
         return;
@@ -234,9 +226,7 @@ async fn networking_runtime(
     loop {
         tokio::select! {
             Some(cmd) = receiver.recv() => {
-                match cmd {
-                    NetworkCommand::LogIn { username, pswd } => todo!("Handle login"),
-                };
+                let _ = apply_command(cmd, &mut s_sx).await;
             }
 
             Some(res) = s_rx.next() => {
@@ -257,9 +247,9 @@ async fn networking_runtime(
                     Message::Frame(frame) => todo!(),
                 }
             }
-        }
+        };
 
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }
 
@@ -358,12 +348,29 @@ fn poll_networking_messages(receiver: &mut Receiver<NetworkingMessages>, app: &m
         Ok(value) => match value {
             NetworkingMessages::FailedToConnect => app.connection = ConnectionStatus::Disconnected,
             NetworkingMessages::FailedToSendAuth => todo!(),
-            NetworkingMessages::FailedToReceiveMessage => {
-            }
+            NetworkingMessages::FailedToReceiveMessage => {}
         },
 
         _ => app.connection = ConnectionStatus::Disconnected,
     };
+}
+
+async fn apply_command(
+    cmd: NetworkCommand,
+    s_sx: &mut SplitSink<WebSocketStream<MaybeTlsStream<TcpStream>>, Message>,
+) -> Result<()> {
+    match cmd {
+        NetworkCommand::LogIn { username, pswd } => {
+            let msg = ClientMessage::LoginInfo {
+                username: username,
+                password: pswd,
+            };
+            let json_msg = serde_json::to_string(&msg)?;
+            s_sx.send(Message::text(json_msg)).await?
+        }
+    };
+
+    Ok(())
 }
 
 #[cfg(test)]

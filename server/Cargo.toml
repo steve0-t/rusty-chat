@@ -22,6 +22,5 @@ rand = { workspace = true }
 hex = { workspace = true }
 futures-util = { workspace = true}
 futures-channel = { workspace = true}
-
-serde-saphyr = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
